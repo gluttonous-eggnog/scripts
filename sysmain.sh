@@ -87,9 +87,7 @@ sync_all_to_csv() {
         # make this the new official CSV file
         mv "$temp_file" "$PKG_CSV" && echo "$PKG_CSV synced with all installed packages."
     else
-        echo "Create $PKG_CSV and add:"
-        echo "'package_name,current_version,prev_version,last_updated'"
-        echo "Save file, then re-run this script with -s flag"
+        echo -e "Create $PKG_CSV and add:\n'package_name,current_version,prev_version,last_updated'\nSave file, then re-run this script with -s flag"
     fi
 }
 
@@ -147,7 +145,7 @@ check_cachyosmirrors() {
         systemMirrorsListing=$(grep -m10 '^Server' /etc/pacman.d/cachyos-mirrorlist | awk -F' = ' '{print $2}' | sed 's|/repo/.*|/repo/|')
         grep -F -f <(echo "$systemMirrorsListing") <(echo "$jsonExtract")
     else
-        echo "\e[31mERROR:\e[0m Unable to extract or parse json."
+        printf "\e[31mERROR:\e[0m Unable to extract or parse json.\n"
     fi
 }
 
@@ -181,15 +179,17 @@ get_lastsync_cachyosmirrors() {
 
 # FUNCTION: print_usage()
 # Print a list of accepted cmd line arguement options
-print_usage(){
-    echo "Usage: $0 [-c] [-b] [-m] [-s] [-u]"
-    echo " -c   Check for updates"
-    echo " -b   Backup current cached pkgs"
-    echo " -m   Check CachyOS mirrors for healthy status (use -M instead for last sync of repos)"
-    echo " -p   Print a list of upgraded packages from today"
-    echo " -s   Sync the CSV file for newly installed"
-    echo " -u   Update the maintained system package list CSV file"
-    printf "NOTE: To view the CSV file use\n 'column -s, -t Documents/_pacmanpkgs.csv | less'"
+print_usage() {
+    cat << EOF
+    Usage: $0 [-c] [-m] [-p] [-s] [-u]
+    -c   Check for new updates
+    -m   Check CachyOS mirrors for healthy status (use -M instead for last sync of repos)
+    -p   List all pkgs upgraded today
+    -s   Sync the CSV file for newly installed or removed
+    -u   Update the CSV file for pkgs upgraded today
+    NOTE: To view the CSV file use
+    'column -s, -t Documents/_pacmanpkgs.csv | less'
+EOF
 }
 
 
