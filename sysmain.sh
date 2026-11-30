@@ -6,19 +6,24 @@ PKG_CSV="$HOME/Documents/pacmanpkgs.csv"
 # FUNCTION: check_for_updates()
 # Check for updates and additionally see if any affect GPU
 check_for_updates() {
-    echo "Checking for updates..."
-    local listavailableupdates="$(checkupdates)"
+    echo ":: Checking For Updates..."
 
-    if [ -n "${listavailableupdates-}" ]; then
-        echo "Updates available: $(wc -l <<< "$listavailableupdates")"
-        local important_pkgs="$(awk '/cachyos|proton|nvidia|amd|wine|xorg|wayland|archlinux|faugus|steam|vulkan|firmware|drm/ {print $1, $4}' <<< "$listavailableupdates" )"
-        if [ -n "${important_pkgs-}" ]; then
-            printf "\e[31m─── THESE UPDATES INCLUDE THE FOLLOWING ───\e[0m\n"
-            echo "$important_pkgs"
-        fi
-    else
-        echo "No new packages. System is up to date!"
-    fi
+    # detect anything related that may be important to alert on (e.g. on the GPU graphics stack)
+    checkupdates| awk '/proton|wine|kwin |wayland|plasma|linux|faugus|lact|steam|mesa|vulkan|firmware|ddcutil|xf86-video-amdgpu/ {
+            if (!found) {
+                important = "\033[36m─── INCLUDES THE FOLLOWING ───\033[0m\n";
+                found = 1;
+            }
+            important = important $1 " " $4 "\n";
+        }
+        END {
+            if (NR > 0) {
+                printf "Updates Available: %d\n", NR;
+                if (found) printf "%s", important;
+            } else {
+                print "Nothing to upgrade. System is up to date!"
+            }
+        }'
 }
 
 # FUNCTION: update_the_csv()
@@ -142,8 +147,8 @@ check_cachyosmirrors() {
     mirrorsAPI="https://packages.cachyos.org/api/v1/mirrors"
     jsonExtract=$(curl -s "$mirrorsAPI" | jq -r '.mirrors[] | .overall_status + "\t\t" + .url')
     if [ -n "${jsonExtract}" ]; then
-        systemMirrorsListing=$(grep -m10 '^Server' /etc/pacman.d/cachyos-mirrorlist | awk -F' = ' '{print $2}' | sed 's|/repo/.*|/repo/|')
-        grep -F -f <(echo "$systemMirrorsListing") <(echo "$jsonExtract")
+        systemMirrorsListing=$(awk -F' = ' '/^Server/ {sub(/\/repo\/.*/, "/repo/", $2); print $2; count++; if (count == 10) exit}' /etc/pacman.d/cachyos-mirrorlist)
+        grep -F -f <(echo "$systemMirrorsListing") <<< "$jsonExtract"
     else
         printf "\e[31mERROR:\e[0m Unable to extract or parse json.\n"
     fi
@@ -170,8 +175,8 @@ get_lastsync_cachyosmirrors() {
         '
     )
     if [ -n "${jsonExtract-}" ]; then
-        systemMirrorsListing=$(grep -m5 '^Server' /etc/pacman.d/cachyos-mirrorlist | awk -F' = ' '{print $2}' | sed 's|/repo/.*|/repo/|')
-        grep -F -A 4 -f <(echo "$systemMirrorsListing") <(echo "$jsonExtract")
+        systemMirrorsListing=$(awk -F' = ' '/^Server/ {sub(/\/repo\/.*/, "/repo/", $2); print $2; count++; if (count == 5) exit}' /etc/pacman.d/cachyos-mirrorlist)
+        grep -F -A 4 --no-group-separator -f <(echo "$systemMirrorsListing") <<< "$jsonExtract"
     else
         printf "\e[31mERROR:\e[0m Unable to extract or parse json.\n"
     fi
