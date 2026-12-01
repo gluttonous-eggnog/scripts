@@ -9,8 +9,8 @@ check_for_updates() {
     echo ":: Checking For Updates..."
 
     # detect anything related that may be important to alert on (e.g. on the GPU graphics stack)
-    checkupdates| awk '/proton|wine|kwin |wayland|plasma|linux|faugus|lact|steam|mesa|vulkan|firmware|ddcutil|xf86-video-amdgpu/ {
-            if (!found) {
+    checkupdates | awk '/cachyos|proton|nvidia|amd|wine|xorg|wayland|archlinux|faugus|steam|vulkan|firmware|drm/ {
+        if (!found) {
                 important = "\033[36m─── INCLUDES THE FOLLOWING ───\033[0m\n";
                 found = 1;
             }
@@ -33,9 +33,9 @@ update_the_csv() {
 
     currentdate="$(date +"%Y-%m-%d")"
     # Extract today's upgrades from pacman.log
-    testing=$(awk "/$currentdate.*upgraded/{match(\$0, /\(([^ ]+) -> ([^ ]+)\)/, arr); print \$4, arr[2], arr[1], \$1}" /var/log/pacman.log)
+    testing=$(awk -v d="$currentdate" '$0 ~ d && /upgraded/{match($0, /\(([^ ]+) -> ([^ ]+)\)/, arr); print $4, arr[2], arr[1], substr($1, 2, length($1) - 2)}' /var/log/pacman.log)
     # example output:
-    # linux-cachyos 7.2.7-1 7.2.6-1 [2026-09-24T10:12:03+1000]
+    # linux-cachyos 7.2.7-1 7.2.6-1 2026-09-24T10:12:03+1000
     #       $1        $2       $3              $4
 
     if [ -n "${testing-}" ]; then
@@ -47,7 +47,7 @@ update_the_csv() {
             # Extract all fields at once
             read -r package new_version old_version raw_timestamp <<< "$log_line"
             # Remove [] from timestamp and convert to local time format
-            timestamp=$(date -d "${raw_timestamp//[\[\]]/}" +"%Y-%m-%d %H:%M:%S")
+            timestamp=$(date -d "$raw_timestamp" +"%Y-%m-%d %H:%M:%S")
 
             # Process the CSV file
             awk -v pkg="$package" -v new_v="$new_version" -v old_v="$old_version" -v ts="$timestamp" \
@@ -82,7 +82,7 @@ sync_all_to_csv() {
             else
                 # Assuming package was only ever installed and not updated recently
                 # Get the install date (use 2>/dev/null to suppress error output if not found)
-                install_date=$(date -d "$(pacman -Qi "$package" 2>/dev/null | grep "Install Date" | sed 's/.*: //')" "+%Y-%m-%d %H:%M:%S")
+                install_date=$(date -d "$(pacman -Qi "$package" 2>/dev/null | awk -F': ' '/Install Date/ {print $2}')" "+%Y-%m-%d %H:%M:%S")
                 echo "${package},${version},,${install_date}" >> "$temp_file"
             fi
         done
