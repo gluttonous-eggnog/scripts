@@ -29,56 +29,52 @@ check_for_updates() {
 # FUNCTION: sync_and_update_csv()
 # use pacman -Q as source of truth and update the maintained CSV file accordingly
 sync_and_update_csv() {
-    local systemlist currentdate timestamp raw_timestamp hasNewlyInstalled
+    local systemListing
 
-    if [ -f "$PKG_CSV" ]; then
-        local temp_file="${PKG_CSV}.tmp"
-        currentdate="$(date +"%Y-%m-%d")"
-        hasNewlyInstalled=false
-
-        echo "$CSV_header" > "$temp_file"
-        # Process all installed packages using pacman -Q
-        systemlist=$(pacman -Q)
-        while read -r package version; do
-            local csv_line=$(awk -F',' -v pkg="$package" '$1 == pkg {print $0; exit}' "$PKG_CSV")
-            if [ -n "$csv_line" ]; then
-                # Existing package now check for version udpate
-                local old_version=$(awk -F',' -v pkg="$package" '$1 == pkg {print $2; exit}' "$PKG_CSV")
-
-                if [ "$version" != "$old_version" ]; then
-                    # this package was upgraded last time the CSV was synced
-                    raw_timestamp=$(awk -v ppkg="$package" 'index($0, ppkg) && /upgraded/{print substr($1, 2, length($1) - 2)}' /var/log/pacman.log | tail -n 1)
-                    if [ -n "$raw_timestamp" ]; then
-                        timestamp=$(date -d "$raw_timestamp" +"%Y-%m-%d %H:%M:%S")
-                        if [ -n "$timestamp" ]; then
-                            echo "${package},${version},${old_version},${timestamp}" >> "$temp_file"
-                        else
-                            # log file was rotated so original timestamp no longer available
-                            echo "$csv_line" >> "$temp_file"
-                        fi
-                    fi
-                else
-                    # No version changed so keep existing row
-                    echo "$csv_line" >> "$temp_file"
-                fi
-            else
-                # Newly installed package
-                hasNewlyInstalled=true
-                local install_date
-                # Get the install date (use 2>/dev/null to suppress error output if not found)
-                install_date=$(date -d "$(pacman -Qi "$package" 2>/dev/null | awk -F': ' '/Install Date/ {print $2}')" "+%Y-%m-%d %H:%M:%S")
-                echo "${package},${version},,${install_date}" >> "$temp_file"
-            fi
-        done <<< "$systemlist"
-
-        # cleanup
-        if [ "$hasNewlyInstalled" = true ]; then
-            local backup_file="${PKG_CSV}.bak"
-            cp "$PKG_CSV" "$backup_file" && echo ":: $PKG_CSV synchronized."
+    systemListing=$(pacman -Q)
+    local diff_out=$(awk -F',' '
+        BEGIN { FS = "," }
+        NR == FNR {
+            if (FNR > 1 && $1 != "") {
+                csv_curr[$1] = $2
+                csv_prev[$1] = $3
+                csv_ts[$1] = $4
+            }
+            next
+        }
+        FNR == 1 { FS = "[[:space:]]+"}
+        {
+            $0 = $0
+            pkg = $1
+            ver = $2
+            if (pkg == "") next
+            if (pkg in csv_curr) {
+                if (csv_curr[pkg] != ver) {
+                    printf "UPG: %s %s %s\n", pkg, ver, csv_curr[pkg]
+                } else {
+                    printf "%s,%s,%s,%s\n", pkg, csv_curr[pkg], csv_prev[pkg], csv_ts[pkg]
+                }
+            } else {
+                printf "NEW: %s %s\n", pkg, ver
+            }
+        }
+        ' "$PKG_CSV" <(printf '%s\n' "$systemListing")
+    )
+    if [ -n "${diff_out-}" ]; then
+        local new_up_packages=$(awk '/^NEW:/ { printf "%s,%s\n", $2, $3 } /^UPG:/ { printf "%s,%s,%s\n", $2, $3, $4 }' <(echo "$diff_out"))
+        if [ -n "${new_up_packages-}" ]; then
+            while IFS= read -r currentline; do
+                IFS=',' read -r package new_version old_version <<< "$currentline"
+                timestamp=$(pacman -Qi "$package" 2>/dev/null | awk -F': ' '/Install Date/ {print $2}' | xargs -I{} date -d "{}" "+%Y-%m-%d %H:%M:%S")
+                local new_line="$package,$new_version,${old_version:-},${timestamp:-}"
+                diff_out=$(sed -E "s#^(NEW|UPG):[[:space:]]*$package([[:space:]]|$).*#$new_line#" <<< "$diff_out")
+            done <<< "$new_up_packages"
+            # cleanup
+            local temp_file="${PKG_CSV}.tmp"
+            echo "$CSV_header" > $temp_file
+            echo "$diff_out" > $temp_file
+            mv "$temp_file" "$PKG_CSV" && echo ":: Updated $PKG_CSV."
         fi
-        mv "$temp_file" "$PKG_CSV" && echo ":: $PKG_CSV updated."
-    else
-        echo -e "Create $PKG_CSV and add:\n'package_name,current_version,prev_version,last_updated'\nSave file, then re-run this script with -u flag"
     fi
 }
 
