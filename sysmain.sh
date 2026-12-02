@@ -26,73 +26,59 @@ check_for_updates() {
         }'
 }
 
-# FUNCTION: update_the_csv()
-# Update the maintained package csv
-update_the_csv() {
-    local currentdate testing package version_info old_version new_version timestamp
+# FUNCTION: sync_and_update_csv()
+# use pacman -Q as source of truth and update the maintained CSV file accordingly
+sync_and_update_csv() {
+    local systemlist currentdate timestamp raw_timestamp hasNewlyInstalled
 
-    currentdate="$(date +"%Y-%m-%d")"
-    # Extract today's upgrades from pacman.log
-    testing=$(awk -v d="$currentdate" '$0 ~ d && /upgraded/{match($0, /\(([^ ]+) -> ([^ ]+)\)/, arr); print $4, arr[2], arr[1], substr($1, 2, length($1) - 2)}' /var/log/pacman.log)
-    # example output:
-    # linux-cachyos 7.2.7-1 7.2.6-1 2026-09-24T10:12:03+1000
-    #       $1        $2       $3              $4
-
-    if [ -n "${testing-}" ]; then
-        # Create a copy of CSV file
-        temp_file="${PKG_CSV}.tmp"
-
-        # Process each upgraded package from today
-        while IFS= read -r log_line; do
-            # Extract all fields at once
-            read -r package new_version old_version raw_timestamp <<< "$log_line"
-            # Remove [] from timestamp and convert to local time format
-            timestamp=$(date -d "$raw_timestamp" +"%Y-%m-%d %H:%M:%S")
-
-            # Process the CSV file
-            awk -v pkg="$package" -v new_v="$new_version" -v old_v="$old_version" -v ts="$timestamp" \
-              '$0 ~ "^" pkg "," { $0 = pkg "," new_v "," old_v "," ts } 1' "$PKG_CSV" > "$temp_file" && \
-              mv "$temp_file" "$PKG_CSV"
-
-        done <<< "$testing"
-
-        echo "Updated $PKG_CSV."
-    else
-        echo "Nothing was upgraded today."
-    fi
-#    echo "To view, use 'column -s, -t _pacmanpkgs.csv | less'"
-}
-
-# FUNCTION: sync_all_to_csv()
-# Update the maintained pacakges csv for newly installed packages
-sync_all_to_csv() {
-    # Check if PKG_CSV exists
     if [ -f "$PKG_CSV" ]; then
         local temp_file="${PKG_CSV}.tmp"
+        currentdate="$(date +"%Y-%m-%d")"
+        hasNewlyInstalled=false
 
-        # Create new CSV with header
-        echo "package_name,current_version,prev_version,last_updated" > "$temp_file"
+        echo "$CSV_header" > "$temp_file"
+        # Process all installed packages using pacman -Q
+        systemlist=$(pacman -Q)
+        while read -r package version; do
+            local csv_line=$(awk -F',' -v pkg="$package" '$1 == pkg {print $0; exit}' "$PKG_CSV")
+            if [ -n "$csv_line" ]; then
+                # Existing package now check for version udpate
+                local old_version=$(awk -F',' -v pkg="$package" '$1 == pkg {print $2; exit}' "$PKG_CSV")
 
-        # Get all installed packages with their versions
-        pacman -Q | while read -r package version; do
-            # Check if package already exists in CSV
-            if grep -q "^${package}," "$PKG_CSV"; then
-                # Keep existing entry
-                grep "^${package}," "$PKG_CSV" >> "$temp_file"
+                if [ "$version" != "$old_version" ]; then
+                    # this package was upgraded last time the CSV was synced
+                    raw_timestamp=$(awk -v ppkg="$package" 'index($0, ppkg) && /upgraded/{print substr($1, 2, length($1) - 2)}' /var/log/pacman.log | tail -n 1)
+                    if [ -n "$raw_timestamp" ]; then
+                        timestamp=$(date -d "$raw_timestamp" +"%Y-%m-%d %H:%M:%S")
+                        if [ -n "$timestamp" ]; then
+                            echo "${package},${version},${old_version},${timestamp}" >> "$temp_file"
+                        else
+                            # log file was rotated so original timestamp no longer available
+                            echo "$csv_line" >> "$temp_file"
+                        fi
+                    fi
+                else
+                    # No version changed so keep existing row
+                    echo "$csv_line" >> "$temp_file"
+                fi
             else
-                # Assuming package was only ever installed and not updated recently
+                # Newly installed package
+                hasNewlyInstalled=true
+                local install_date
                 # Get the install date (use 2>/dev/null to suppress error output if not found)
                 install_date=$(date -d "$(pacman -Qi "$package" 2>/dev/null | awk -F': ' '/Install Date/ {print $2}')" "+%Y-%m-%d %H:%M:%S")
                 echo "${package},${version},,${install_date}" >> "$temp_file"
             fi
-        done
+        done <<< "$systemlist"
 
-        # Create a backup of original CSV file
-        mv "$PKG_CSV" "${PKG_CSV}.bak" && echo "$PKG_CSV backup created."
-        # make this the new official CSV file
-        mv "$temp_file" "$PKG_CSV" && echo "$PKG_CSV synced with all installed packages."
+        # cleanup
+        if [ "$hasNewlyInstalled" = true ]; then
+            local backup_file="${PKG_CSV}.bak"
+            cp "$PKG_CSV" "$backup_file" && echo ":: $PKG_CSV synchronized."
+        fi
+        mv "$temp_file" "$PKG_CSV" && echo ":: $PKG_CSV updated."
     else
-        echo -e "Create $PKG_CSV and add:\n'package_name,current_version,prev_version,last_updated'\nSave file, then re-run this script with -s flag"
+        echo -e "Create $PKG_CSV and add:\n'package_name,current_version,prev_version,last_updated'\nSave file, then re-run this script with -u flag"
     fi
 }
 
@@ -186,11 +172,10 @@ get_lastsync_cachyosmirrors() {
 # Print a list of accepted cmd line arguement options
 print_usage() {
     cat << EOF
-    Usage: $0 [-c] [-m] [-p] [-s] [-u]
+    Usage: $0 [-c] [-m] [-p] [-u]
     -c   Check for new updates
     -m   Check CachyOS mirrors for healthy status (use -M instead for last sync of repos)
     -p   List all pkgs upgraded today
-    -s   Sync the CSV file for newly installed or removed
     -u   Update the CSV file for pkgs upgraded today
     NOTE: To view the CSV file use
     'column -s, -t Documents/_pacmanpkgs.csv | less'
@@ -204,20 +189,18 @@ main() {
     do_checkupdate=false
     do_backups=false
     do_upgraded_packages=false
-    do_installed_packages=false
     do_print_todays=false
     do_cachy_mirror_check=false
     do_cachy_mirror_lastupdated=false
 
     # Parse options
-    while getopts ":cbmMpsu" opt; do
+    while getopts ":cbmMpu" opt; do
         case $opt in
             c) do_checkupdate=true ;;
             b) do_backups=true ;;
             m) do_cachy_mirror_check=true ;;
             M) do_cachy_mirror_lastupdated=true ;;
             p) do_print_todays=true ;;
-            s) do_installed_packages=true ;;
             u) do_upgraded_packages=true ;;
             \?) echo "Invalid option: -$OPTARG" >&2; exit 1 ;;
         esac
@@ -225,14 +208,13 @@ main() {
 
     # Execute requested options
     $do_checkupdate && check_for_updates
-    $do_installed_packages && sync_all_to_csv
-    $do_upgraded_packages && update_the_csv
+    $do_upgraded_packages && sync_and_update_csv
     $do_print_todays && print_todays_updates
     $do_cachy_mirror_check && check_cachyosmirrors
     $do_cachy_mirror_lastupdated && get_lastsync_cachyosmirrors
 
     # If no flags provided, show usage
-    if ! $do_backups && ! $do_checkupdate && ! $do_installed_packages && ! $do_upgraded_packages && ! $do_print_todays && ! $$do_cachy_mirror_check && ! $do_cachy_mirror_lastupdated; then
+    if ! $do_backups && ! $do_checkupdate && ! $do_upgraded_packages && ! $do_print_todays && ! $$do_cachy_mirror_check && ! $do_cachy_mirror_lastupdated; then
         print_usage
     fi
 }
