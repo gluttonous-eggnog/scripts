@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PKG_CSV="$HOME/Documents/pacmanpkgs.csv"
+PKG_CSV="$HOME/Documents/_pacmanpkgs.csv"
+CSV_header="package_name,current_version,prev_version,last_updated"
 
 # FUNCTION: check_for_updates()
 # Check for updates and additionally see if any affect GPU
@@ -67,12 +68,14 @@ sync_and_update_csv() {
                 IFS=',' read -r package new_version old_version <<< "$currentline"
                 timestamp=$(pacman -Qi "$package" 2>/dev/null | awk -F': ' '/Install Date/ {print $2}' | xargs -I{} date -d "{}" "+%Y-%m-%d %H:%M:%S")
                 local new_line="$package,$new_version,${old_version:-},${timestamp:-}"
-                diff_out=$(sed -E "s#^(NEW|UPG):[[:space:]]*$package([[:space:]]|$).*#$new_line#" <<< "$diff_out")
+                # Escape characters that have special meaning in regex
+                local escaped_package=$(printf '%s\n' "$package" | sed 's/[.[\*^$]/\\&/g; s/+/\\+/g')
+                diff_out=$(sed -E "s#^(NEW|UPG):[[:space:]]*$escaped_package([[:space:]]|$).*#$new_line#" <<< "$diff_out")
             done <<< "$new_up_packages"
             # cleanup
             local temp_file="${PKG_CSV}.tmp"
             echo "$CSV_header" > $temp_file
-            echo "$diff_out" > $temp_file
+            echo "$diff_out" >> $temp_file
             mv "$temp_file" "$PKG_CSV" && echo ":: Updated $PKG_CSV."
         fi
     fi
