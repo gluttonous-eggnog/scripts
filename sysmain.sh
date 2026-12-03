@@ -11,29 +11,40 @@ check_for_updates() {
 
     # detect anything related that may be important to alert on (e.g. on the GPU graphics stack)
     checkupdates | awk '/cachyos|proton|nvidia|amd|wine|xorg|wayland|archlinux|faugus|steam|vulkan|firmware|drm/ {
-        if (!found) {
-                important = "\033[36m─── INCLUDES THE FOLLOWING ───\033[0m\n";
-                found = 1;
-            }
-            important = important $1 " " $4 "\n";
+    if (!found) {
+            important = "\033[36m─── INCLUDES THE FOLLOWING ───\033[0m\n";
+            found = 1;
         }
-        END {
-            if (NR > 0) {
-                printf "Updates Available: %d\n", NR;
-                if (found) printf "%s", important;
-            } else {
-                print "Nothing to upgrade. System is up to date!"
-            }
-        }'
+        important = important $1 " " $4 "\n";
+    }
+    END {
+        if (NR > 0) {
+            printf "Updates Available: %d\n", NR;
+            if (found) printf "%s", important;
+        } else {
+            print "Nothing to upgrade. System is up to date!"
+        }
+    }'
+}
+
+# FUNCTION: check_csvfile_writable()
+# Check that the maintaned CSV file exists and can be modified
+check_csvfile_writable() {
+    if [[ -f "$PKG_CSV" && -w "$PKG_CSV" ]]; then
+        return 0
+    else
+        printf "\e[31mERROR:\e[0m File does not exist or is read-only.\n"
+        return 1
+    fi
 }
 
 # FUNCTION: sync_and_update_csv()
 # use pacman -Q as source of truth and update the maintained CSV file accordingly
 sync_and_update_csv() {
-    local systemListing
+    local systemListing diff_out
 
     systemListing=$(pacman -Q)
-    local diff_out=$(awk -F',' '
+    diff_out=$(awk -F',' '
         BEGIN { FS = "," }
         NR == FNR {
             if (FNR > 1 && $1 != "") {
@@ -64,19 +75,23 @@ sync_and_update_csv() {
     if [ -n "${diff_out-}" ]; then
         local new_up_packages=$(awk '/^NEW:/ { printf "%s,%s\n", $2, $3 } /^UPG:/ { printf "%s,%s,%s\n", $2, $3, $4 }' <(echo "$diff_out"))
         if [ -n "${new_up_packages-}" ]; then
+            local temp_file timestamp new_line escaped_package
+
             while IFS= read -r currentline; do
                 IFS=',' read -r package new_version old_version <<< "$currentline"
                 timestamp=$(pacman -Qi "$package" 2>/dev/null | awk -F': ' '/Install Date/ {print $2}' | xargs -I{} date -d "{}" "+%Y-%m-%d %H:%M:%S")
-                local new_line="$package,$new_version,${old_version:-},${timestamp:-}"
+                new_line="$package,$new_version,${old_version:-},${timestamp:-}"
                 # Escape characters that have special meaning in regex
-                local escaped_package=$(printf '%s\n' "$package" | sed 's/[.[\*^$]/\\&/g; s/+/\\+/g')
+                escaped_package=$(printf '%s\n' "$package" | sed 's/[.[\*^$]/\\&/g; s/+/\\+/g')
                 diff_out=$(sed -E "s#^(NEW|UPG):[[:space:]]*$escaped_package([[:space:]]|$).*#$new_line#" <<< "$diff_out")
             done <<< "$new_up_packages"
             # cleanup
-            local temp_file="${PKG_CSV}.tmp"
+            temp_file="${PKG_CSV}.tmp"
             echo "$CSV_header" > $temp_file
             echo "$diff_out" >> $temp_file
             mv "$temp_file" "$PKG_CSV" && echo ":: Updated $PKG_CSV."
+        else
+            echo "$PKG_CSV already up to date."
         fi
     fi
 }
@@ -171,7 +186,8 @@ get_lastsync_cachyosmirrors() {
 # Print a list of accepted cmd line arguement options
 print_usage() {
     cat << EOF
-    Usage: $0 [-c] [-m] [-p] [-u]
+    Usage: $0 [-b] [-c] [-m] [-p] [-u]
+    -b   Create a back up of all cached packages into Documents folder
     -c   Check for new updates
     -m   Check CachyOS mirrors for healthy status (use -M instead for last sync of repos)
     -p   List all pkgs upgraded today
@@ -207,8 +223,8 @@ main() {
 
     # Execute requested options
     $do_checkupdate && check_for_updates
-    $do_upgraded_packages && sync_and_update_csv
-    $do_print_todays && print_todays_updates
+    $do_upgraded_packages && check_csvfile_writable && sync_and_update_csv
+    $do_print_todays && check_csvfile_writable && print_todays_updates
     $do_cachy_mirror_check && check_cachyosmirrors
     $do_cachy_mirror_lastupdated && get_lastsync_cachyosmirrors
 
