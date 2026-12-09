@@ -41,58 +41,57 @@ check_csvfile_writable() {
 # FUNCTION: sync_and_update_csv()
 # use pacman -Q as source of truth and update the maintained CSV file accordingly
 sync_and_update_csv() {
-    local systemListing diff_out
+    declare -A current_ver
+    declare -A prev_ver
+    declare -A last_ts
 
-    systemListing=$(pacman -Q)
-    diff_out=$(awk -F',' '
-        BEGIN { FS = "," }
-        NR == FNR {
-            if (FNR > 1 && $1 != "") {
-                csv_curr[$1] = $2
-                csv_prev[$1] = $3
-                csv_ts[$1] = $4
-            }
-            next
-        }
-        FNR == 1 { FS = "[[:space:]]+"}
-        {
-            $0 = $0
-            pkg = $1
-            ver = $2
-            if (pkg == "") next
-            if (pkg in csv_curr) {
-                if (csv_curr[pkg] != ver) {
-                    printf "UPG: %s %s %s\n", pkg, ver, csv_curr[pkg]
-                } else {
-                    printf "%s,%s,%s,%s\n", pkg, csv_curr[pkg], csv_prev[pkg], csv_ts[pkg]
-                }
-            } else {
-                printf "NEW: %s %s\n", pkg, ver
-            }
-        }
-        ' "$PKG_CSV" <(printf '%s\n' "$systemListing")
-    )
-    if [ -n "${diff_out-}" ]; then
-        local new_up_packages=$(awk '/^NEW:/ { printf "%s,%s\n", $2, $3 } /^UPG:/ { printf "%s,%s,%s\n", $2, $3, $4 }' <(echo "$diff_out"))
-        if [ -n "${new_up_packages-}" ]; then
-            local temp_file timestamp new_line escaped_package
+    while IFS=',' read -r pkg current prev updated; do
+        current_ver["$pkg"]="$current"
+        prev_ver["$pkg"]="$prev"
+        last_ts["$pkg"]="$updated"
+    done < <(tail -n +2 "$PKG_CSV")
 
-            while IFS= read -r currentline; do
-                IFS=',' read -r package new_version old_version <<< "$currentline"
-                timestamp=$(pacman -Qi "$package" 2>/dev/null | awk -F': ' '/Install Date/ {print $2}' | xargs -I{} date -d "{}" "+%Y-%m-%d %H:%M:%S")
-                new_line="$package,$new_version,${old_version:-},${timestamp:-}"
-                # Escape characters that have special meaning in regex
-                escaped_package=$(printf '%s\n' "$package" | sed 's/[.[\*^$]/\\&/g; s/+/\\+/g')
-                diff_out=$(sed -E "s#^(NEW|UPG):[[:space:]]*$escaped_package([[:space:]]|$).*#$new_line#" <<< "$diff_out")
-            done <<< "$new_up_packages"
-            # cleanup
-            temp_file="${PKG_CSV}.tmp"
-            echo "$CSV_header" > $temp_file
-            echo "$diff_out" >> $temp_file
-            mv "$temp_file" "$PKG_CSV" && echo ":: Updated $PKG_CSV."
+    declare -A installedOnSystem
+    new_upgOnSystem=()
+
+    while read -r pkg ver; do
+        if [[ -v current_ver["$pkg"] ]]; then
+            # package installed check if upgraded
+            if [ "$ver" != ${current_ver["$pkg"]} ]; then
+                installedOnSystem["$pkg"]="$pkg,$ver,${current_ver["$pkg"]}"
+                new_upgOnSystem+=("$pkg")
+            else
+                # package not upgraded
+                installedOnSystem["$pkg"]="$pkg,${current_ver["$pkg"]},${prev_ver["$pkg"]},${last_ts["$pkg"]}"
+            fi
         else
-            echo "$PKG_CSV already up to date."
+            # package installed but not in CSV
+            installedOnSystem["$pkg"]="$pkg,$ver,"
+            new_upgOnSystem+=("$pkg")
         fi
+    done < <(pacman -Q)
+
+    # Now pass only the new or upgraded packages to pacman -Qi
+    if [[ ${#new_upgOnSystem[@]} -gt 0 ]]; then
+        while IFS='|' read -r pkg ts; do
+            ts=$(date -d "$ts" '+%Y-%m-%d %H:%M:%S') || continue
+            installedOnSystem["$pkg"]="${installedOnSystem["$pkg"]},$ts"
+        done < <(pacman -Qi "${new_upgOnSystem[@]}" | awk -F': ' '
+            /^Name/ {pkg=$2}
+            /^Install Date/ {print pkg "|" $2}
+        ')
+        # Cleanup.
+        local temp_file="${PKG_CSV}.tmp"
+        {
+            echo "$CSV_header"
+            while IFS= read -r pkg; do
+                printf '%s\n' "${installedOnSystem[$pkg]}"
+            done < <(printf '%s\n' "${!installedOnSystem[@]}" | LC_ALL=C sort)
+        } > "$temp_file"
+        mv "$temp_file" "$PKG_CSV" && echo ":: Updated $PKG_CSV."
+    else
+        # Note: when next upgrade happens orphans will be removed in CSV
+        echo "$PKG_CSV already updated."
     fi
 }
 
