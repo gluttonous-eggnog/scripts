@@ -39,7 +39,7 @@ check_csvfile_writable() {
 }
 
 # FUNCTION: sync_and_update_csv()
-# use pacman -Q as source of truth and update the maintained CSV file accordingly
+# Use pacman -Q as source of truth and update the maintained CSV file accordingly
 sync_and_update_csv() {
     declare -A current_ver
     declare -A prev_ver
@@ -106,15 +106,13 @@ check_new_config_clash() {
 }
 
 # FUNCTION: print_todays_updates()
-# print a list of pkgs updated today (today's current date)
+# Print a list of pkgs updated today
 print_todays_updates() {
     local explicit nativenondep diff testing
 
     testing=$( (grep "$(date +"%Y-%m-%d")" $PKG_CSV | column -s, -t) || true )
     if [ -n "${testing-}" ]; then
-        echo "─────────────────────────────────────────────────────────────────────────────────────────────────────────"
-        echo "$testing"
-        echo "─────────────────────────────────────────────────────────────────────────────────────────────────────────"
+        echo -e "─────────────────────────────────────────────────────────────────────────────────────────────────────────\n$testing\n─────────────────────────────────────────────────────────────────────────────────────────────────────────"
     fi
     explicit=$(pacman -Qqe | wc -l)
     nativenondep=$(pacman -Qqent | wc -l)
@@ -144,7 +142,7 @@ check_cachyosmirrors() {
     local mirrorsAPI systemMirrorsListing jsonExtract
 
     mirrorsAPI="https://packages.cachyos.org/api/v1/mirrors"
-    jsonExtract=$(curl -s "$mirrorsAPI" | jq -r '.mirrors[] | .overall_status + "\t\t" + .url')
+    jsonExtract=$(curl -s "$mirrorsAPI" 2>/dev/null | jq -r '.mirrors[] | .overall_status + "\t\t" + .url' 2>/dev/null)
     if [ -n "${jsonExtract}" ]; then
         systemMirrorsListing=$(awk -F' = ' '/^Server/ {sub(/\/repo\/.*/, "/repo/", $2); print $2; count++; if (count == 10) exit}' /etc/pacman.d/cachyos-mirrorlist)
         grep -F -f <(echo "$systemMirrorsListing") <<< "$jsonExtract"
@@ -160,7 +158,7 @@ get_lastsync_cachyosmirrors() {
 
     mirrorsAPI="https://packages.cachyos.org/api/v1/mirrors"
     # only get healthy mirrors
-    jsonExtract=$(curl -s "$mirrorsAPI" |
+    jsonExtract=$(curl -s "$mirrorsAPI" 2>/dev/null |
         jq -r '
         .mirrors[]
         | select(.overall_status == "healthy")
@@ -171,7 +169,7 @@ get_lastsync_cachyosmirrors() {
             ] as $lines
         | select($lines | length > 0)
         | "\($mirror.url)\n\($lines | join("\n"))"
-        '
+        ' 2>/dev/null
     )
     if [ -n "${jsonExtract-}" ]; then
         systemMirrorsListing=$(awk -F' = ' '/^Server/ {sub(/\/repo\/.*/, "/repo/", $2); print $2; count++; if (count == 5) exit}' /etc/pacman.d/cachyos-mirrorlist)
