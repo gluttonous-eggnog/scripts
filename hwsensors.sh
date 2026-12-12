@@ -4,10 +4,10 @@ sensors_output=$(sensors)
 awk '/^CPU:/ {
         min_value = substr($(NF-3), 2, length($(NF-3)) - 2);
         max_value = substr($(NF-0), 2, length($(NF-0)) - 2);
-        cpudie = sprintf("││ CPU   \t%18s%7s%7s%5s%7s  ││", substr($2, 2), " ", min_value, " ", max_value)
+        cpudie = sprintf("││ CPU   \t%18s%5s│  %6s │ │  %6s │││", substr($2, 2), " ", min_value, max_value)
     }
     /^Tctl:/ {
-        cputctl = sprintf("││ CPU (Tctl)\t%18s%28s││", substr($2, 2), " ")
+        cputctl = sprintf("││ CPU (Tctl)\t%18s%28s││", substr($2, 2), "╰─────────╯ ╰─────────╯")
     }
     /^Tccd1:/{
         cputccd1 = sprintf("││ CPU CCD1 (Tdie)%16s%28s││", substr($2, 2), " ")
@@ -58,6 +58,14 @@ awk '/^CPU:/ {
         max_value = substr($(NF-0), 2, length($(NF-0)) - 2);
         vrm_temp = sprintf("││ VRM Temperature \t%10s%4s│  %7s%2s│  %7s  ││", substr($2, 2), " ", min_value, " ", max_value)
     }
+    /^prom21_xhci/ {
+        flag=1;
+        next
+    }
+    flag && /^temp1/ {
+        chipset_temp = sprintf("││ Chipset Temperature \t%10s%4s│  %-9s│  %-9s││", substr($2, 2), " ", " - ", " - ")
+        flag=0;
+    }
     /^CPU Fan/ {
         cpufan = sprintf("││ %s %s \t%16s RPM  │%3s%s\t  │   %s    ││", $1, $2, $4, " ", $(NF-5), $(NF-1))
     }
@@ -70,8 +78,7 @@ awk '/^CPU:/ {
     }
     END {
         printf "╭──────────────────────────────────────────────────────────────╮\n"
-        printf "│╭─\033[41m AMD Ryzen 7 9800X3D \033[0m──────────────┬───────────┬───────────╮│\n"
-        printf "││                                    │    \033[36mMIN\033[0m    │    \033[35mMAX\033[0m    ││\n"
+        printf "│╭─\033[41m AMD Ryzen 7 9800X3D \033[0m───────────────╭── \033[36mMIN\033[0m ──╮─╭── \033[35mMAX\033[0m ──╮╮│\n"
         print cpudie
         print cputctl
         print cputccd1
@@ -92,8 +99,7 @@ awk '/^CPU:/ {
         printf "│╭─ \033[33mCrucial T500 1Tb [M.2]\033[0m ───────────────────────────────────╮│\n"
         print nvme_temp
         printf "│╰────────────────────────────────────────────────────────────╯│\n"
-        printf "│╭─ \033[33mASRock PG-B650E-ITX\033[0m ──────────────┬───────────┬───────────╮│\n"
-        printf "││                                    │    \033[36mMIN\033[0m    │    \033[35mMAX\033[0m    ││\n"
+        printf "│╭─ \033[33mASRock PG-B650E-ITX\033[0m ──────────────┬─── \033[36mMIN\033[0m ───┬─── \033[35mMAX\033[0m ───╮│\n"
         print corev
         for (v in voltages) {
             print voltages[v]
@@ -105,6 +111,7 @@ awk '/^CPU:/ {
         printf "│╞════════════════════════════════════╪═══════════╪═══════════╡│\n"
         print mobo_temp
         print vrm_temp
+        print chipset_temp
         printf "│╰────────────────────────────────────┴───────────┴───────────╯│\n"
         printf "╰──────────────────────────────────────────────────────────────╯\n"
     }' <<< "$sensors_output"
